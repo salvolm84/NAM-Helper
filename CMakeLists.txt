@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NAM_HELPER VERSION 0.2.0 LANGUAGES C CXX)
+project(NAM_HELPER VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,10 +38,18 @@ juce_add_gui_app(NAMHelper
     COMPANY_NAME "NAM Helper"
     BUNDLE_ID "local.namhelper.app"
     VERSION ${PROJECT_VERSION}
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "NAM Helper records your audio interface inputs to measure levels and capture your gear."
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
+
+# JUCE only embeds the sizes it is given; replace its .icns with the full natively
+# rendered iconset (16-1024 px, see Tools/make_icns.sh).
+add_custom_command(TARGET NAMHelper POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns"
+            "$<TARGET_BUNDLE_CONTENT_DIR:NAMHelper>/Resources/AppIcon.icns"
+    VERBATIM)
 
 target_sources(NAMHelper PRIVATE
     ${NAM_CORE_SOURCES}
@@ -101,3 +109,18 @@ target_link_libraries(NAMHelperTests
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# Tools (off by default): renders Resources/AppIcon.png from Source/UI/AppIcon.h
+# ---------------------------------------------------------------------------
+option(NAM_BUILD_TOOLS "Build developer tools (icon renderer)" OFF)
+
+if(NAM_BUILD_TOOLS)
+    juce_add_console_app(NAMHelperIconRenderer PRODUCT_NAME "NAMHelperIconRenderer")
+    target_sources(NAMHelperIconRenderer PRIVATE Tools/RenderIcon.cpp)
+    target_include_directories(NAMHelperIconRenderer PRIVATE Source)
+    target_compile_definitions(NAMHelperIconRenderer PRIVATE ${NAM_COMMON_DEFINITIONS})
+    target_link_libraries(NAMHelperIconRenderer
+        PRIVATE juce::juce_core juce::juce_events juce::juce_graphics
+        PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()

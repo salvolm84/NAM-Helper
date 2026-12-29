@@ -1,6 +1,7 @@
 #include "HeaderBar.h"
 
 #include "NamLookAndFeel.h"
+#include "AppIcon.h"
 #include "Theme.h"
 
 HeaderBar::HeaderBar (AppContext& c) : ctx (c)
@@ -85,23 +86,8 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (theme::border);
     g.fillRect (getLocalBounds().removeFromBottom (1));
 
-    // Brand mark: rounded tile with a waveform
-    auto mark = Rectangle<float> (20.0f, (float) getHeight() * 0.5f - 15.0f, 30.0f, 30.0f);
-    g.setGradientFill (ColourGradient (theme::accent, mark.getX(), mark.getY(),
-                                       theme::accent2, mark.getRight(), mark.getBottom(), false));
-    g.fillRoundedRectangle (mark, 8.0f);
-
-    Path wave;
-    const float x0 = mark.getX() + 6.0f, w = mark.getWidth() - 12.0f, cy = mark.getCentreY();
-    wave.startNewSubPath (x0, cy);
-    for (int i = 1; i <= 24; ++i)
-    {
-        const float t = (float) i / 24.0f;
-        const float env = std::sin (t * MathConstants<float>::pi);
-        wave.lineTo (x0 + t * w, cy - std::sin (t * MathConstants<float>::twoPi * 2.0f) * 8.0f * env);
-    }
-    g.setColour (theme::bg);
-    g.strokePath (wave, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
+    // Brand mark: the app icon tile
+    appicon::drawTile (g, Rectangle<float> (20.0f, (float) getHeight() * 0.5f - 16.0f, 32.0f, 32.0f), false);
 
     g.setColour (theme::text);
     g.setFont (theme::ui (16.0f, true).withExtraKerningFactor (0.06f));

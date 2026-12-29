@@ -70,6 +70,13 @@ open "build/NAMHelper_artefacts/Release/NAM Helper.app"
 ./build/NAMHelperTests_artefacts/Release/NAMHelperTests      # unit tests
 ```
 
+App icon: drawn in code ([Source/UI/AppIcon.h](Source/UI/AppIcon.h)). To regenerate `Resources/AppIcon.png` and `Resources/AppIcon.icns` (every size rendered natively, packed with `iconutil`), run:
+
+```bash
+cmake -S . -B build -DNAM_BUILD_TOOLS=ON && cmake --build build --target NAMHelperIconRenderer
+Tools/make_icns.sh
+```
+
 Developer aid: `"NAM Helper.app/Contents/MacOS/NAM Helper" --snapshot=/tmp/ui.png [--tab=1] [--settings] [--editor] [--demo]` renders the UI to a PNG and quits.
 Snapshot runs use a separate settings file.
 
