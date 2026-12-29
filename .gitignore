@@ -1,0 +1,10 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
