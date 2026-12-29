@@ -20,14 +20,15 @@ public:
             if (a.startsWith ("--snapshot="))
                 snapshotTo (juce::File (a.fromFirstOccurrenceOf ("=", false, false).unquoted()),
                             args.contains ("--tab=1") ? 1 : 0, args.contains ("--settings"),
-                            args.contains ("--editor"), args.contains ("--demo"));
+                            args.contains ("--editor"), args.contains ("--demo"),
+                            args.contains ("--analysis") ? 0 : args.contains ("--analysis-file") ? 1 : -1);
     }
 
-    void snapshotTo (const juce::File& file, int tab, bool settings, bool editor, bool demo)
+    void snapshotTo (const juce::File& file, int tab, bool settings, bool editor, bool demo, int analysisDemo)
     {
         auto* main = dynamic_cast<MainComponent*> (mainWindow->getContentComponent());
         if (main == nullptr) return;
-        main->showTabForSnapshot (tab, settings, editor, demo);
+        main->showTabForSnapshot (tab, settings, editor, demo, analysisDemo);
 
         juce::Timer::callAfterDelay (3500, [main, file]
         {
@@ -51,8 +52,8 @@ public:
         if (main != nullptr && main->isCapturing())
         {
             auto options = juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::WarningIcon,
-                                                                         "A capture is running",
-                                                                         "Quitting now aborts the capture and nothing will be saved.",
+                                                                         "A recording is running",
+                                                                         "Quitting now aborts the capture or measurement and nothing will be saved.",
                                                                          "Quit", "Keep capturing", main);
             quitBox = juce::NativeMessageBox::showScopedAsync (options, [] (int result)
             {

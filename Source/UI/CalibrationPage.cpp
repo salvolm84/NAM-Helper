@@ -184,6 +184,12 @@ SendCard::SendCard (AppContext& c) : ctx (c)
     NamLookAndFeel::setVariant (lockButton, "ghost");
     lockButton.onClick = [this] { lockValue(); };
     addAndMakeVisible (lockButton);
+
+    NamLookAndFeel::setVariant (analysisButton, "ghost");
+    analysisButton.setButtonText ("REAMP BOX ANALYSIS  " + String (CharPointer_UTF8 ("\xe2\x80\xba")));
+    analysisButton.setTooltip ("Same loopback: frequency response (Bode plot), THD, and fidelity with a WAV such as the NAM sweep");
+    analysisButton.onClick = [this] { if (onOpenAnalysis) onOpenAnalysis(); };
+    addAndMakeVisible (analysisButton);
 }
 
 void SendCard::toggleTone()
@@ -261,6 +267,7 @@ void SendCard::refresh()
 void SendCard::resized()
 {
     auto r = getLocalBounds().reduced (20);
+    analysisButton.setBounds (r.getRight() - 200, r.getY(), 200, 30);
     r.removeFromTop (52);
 
     step1 = r.removeFromTop (62);
@@ -461,7 +468,7 @@ void ResultCard::paint (Graphics& g)
     {
         sendTag = "Locked";
         sendTagColour = theme::accent2;
-        sendDetail = "Measured " + sc.measuredAt.formatted ("%d %b %H:%M") + kDot + "tone " + String (sc.toneDbfs, 0) + " dBFS on "
+        sendDetail = "Measured " + sc.measuredAt.formatted ("%d %b %H:%M") + kDot + "tone " + String (roundToInt (sc.toneDbfs)) + " dBFS on "
                      + sc.outputChannel + kDot + "IN 2 at " + String (sc.in2GainDb) + " dB";
 
         if (auto live = ctx.liveSendLevelDbu())
@@ -504,16 +511,41 @@ CalibrationPage::CalibrationPage (AppContext& c)
     : in1Card (c, AudioEngine::captureInput, "IN 1", "Capture return  (gear output)", theme::accent),
       in2Card (c, AudioEngine::calibrationInput, "IN 2", "Calibration input  (loopback)", theme::accent2),
       sendCard (c),
-      resultCard (c)
+      resultCard (c),
+      analysis (c)
 {
     addAndMakeVisible (in1Card);
     addAndMakeVisible (in2Card);
     addAndMakeVisible (sendCard);
     addAndMakeVisible (resultCard);
+    addChildComponent (analysis);
+
+    sendCard.onOpenAnalysis = [this] { showAnalysis (true); };
+    analysis.onBack = [this] { showAnalysis (false); };
+}
+
+void CalibrationPage::showAnalysis (bool show)
+{
+    showingAnalysis = show;
+    for (Component* comp : std::initializer_list<Component*> { &in1Card, &in2Card, &sendCard, &resultCard })
+        comp->setVisible (! show);
+    analysis.setVisible (show);
+    resized();
+}
+
+void CalibrationPage::showAnalysisDemo (bool fileMode)
+{
+    analysis.loadDemoContent (fileMode);
+    showAnalysis (true);
 }
 
 void CalibrationPage::refresh (float dt)
 {
+    analysis.refresh (dt);   // always: a measurement keeps running if you switch away
+
+    if (showingAnalysis)
+        return;
+
     in1Card.refresh (dt);
     in2Card.refresh (dt);
     sendCard.refresh();
@@ -536,4 +568,5 @@ void CalibrationPage::resized()
     sendCard.setBounds (r);
 
     resultCard.setBounds (bottom);
+    analysis.setBounds (getLocalBounds());
 }

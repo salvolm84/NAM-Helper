@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NAM_HELPER VERSION 0.1.0 LANGUAGES C CXX)
+project(NAM_HELPER VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,7 +19,9 @@ set(NAM_CORE_SOURCES
     Source/Core/MotuGainReader.cpp
     Source/Core/AudioEngine.cpp
     Source/Core/SweepFile.cpp
-    Source/Core/GearProfile.cpp)
+    Source/Core/GearProfile.cpp
+    Source/Core/FrequencyResponse.cpp
+    Source/Core/ChainFidelity.cpp)
 
 set(NAM_COMMON_DEFINITIONS
     JUCE_WEB_BROWSER=0
@@ -50,7 +52,8 @@ target_sources(NAMHelper PRIVATE
     Source/UI/CalibrationPage.cpp
     Source/UI/CapturePage.cpp
     Source/UI/SettingsPanel.cpp
-    Source/UI/GearPanel.cpp)
+    Source/UI/GearPanel.cpp
+    Source/UI/ReampAnalysisView.cpp)
 
 target_include_directories(NAMHelper PRIVATE Source)
 
@@ -65,6 +68,7 @@ target_link_libraries(NAMHelper
         juce::juce_audio_devices
         juce::juce_audio_formats
         juce::juce_audio_utils
+        juce::juce_dsp
         juce::juce_gui_basics
         juce::juce_gui_extra
     PUBLIC
@@ -92,6 +96,7 @@ target_link_libraries(NAMHelperTests
         juce::juce_audio_devices
         juce::juce_audio_formats
         juce::juce_core
+        juce::juce_dsp
         juce::juce_events
     PUBLIC
         juce::juce_recommended_config_flags

@@ -20,9 +20,10 @@ public:
     ~MainComponent() override;
 
     bool isCapturing() const;
-    void showTabForSnapshot (int tab, bool settings, bool editor, bool demo)
+    void showTabForSnapshot (int tab, bool settings, bool editor, bool demo, int analysisDemo = -1)
     {
         header.setTab (tab);
+        if (analysisDemo >= 0) calibrationPage.showAnalysisDemo (analysisDemo == 1);
         if (demo) capturePage.loadDemoContent();
         if (editor) capturePage.openGearEditor();
         if (settings) showSettings (true);

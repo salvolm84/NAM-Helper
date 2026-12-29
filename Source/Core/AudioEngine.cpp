@@ -260,7 +260,7 @@ void AudioEngine::stopTone() noexcept
 }
 
 //==============================================================================
-juce::Result AudioEngine::startCapture (const juce::AudioBuffer<float>& sweep)
+juce::Result AudioEngine::startCapture (const juce::AudioBuffer<float>& sweep, Input recordFrom, Purpose purpose)
 {
     if (getCaptureState() == CaptureState::running)
         return juce::Result::fail ("A capture is already running.");
@@ -274,8 +274,9 @@ juce::Result AudioEngine::startCapture (const juce::AudioBuffer<float>& sweep)
     if (outputPos.load() < 0)
         return juce::Result::fail ("The send output channel is not available on this device.");
 
-    if (inputPos[0].load() < 0)
-        return juce::Result::fail ("The capture input channel is not available on this device.");
+    if (inputPos[recordFrom].load() < 0)
+        return juce::Result::fail (recordFrom == captureInput ? "The capture input channel is not available on this device."
+                                                              : "The calibration input channel is not available on this device.");
 
     if (toneOn.load())
         return juce::Result::fail ("Stop the calibration tone before capturing.");
@@ -283,12 +284,15 @@ juce::Result AudioEngine::startCapture (const juce::AudioBuffer<float>& sweep)
     if (sweep.getNumSamples() <= 0 || sweep.getNumChannels() < 1)
         return juce::Result::fail ("No sweep loaded.");
 
-    armCapture (sweep);
+    armCapture (sweep, recordFrom, purpose);
     return juce::Result::ok();
 }
 
-void AudioEngine::armCapture (const juce::AudioBuffer<float>& sweep)
+void AudioEngine::armCapture (const juce::AudioBuffer<float>& sweep, Input recordFrom, Purpose purpose)
 {
+    captureInputSel.store ((int) recordFrom);
+    capturePurpose.store ((int) purpose);
+
     const int n = sweep.getNumSamples();
 
     // Safe: the audio thread does not touch these buffers unless state == running.
@@ -428,6 +432,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputCha
             return;
         }
 
+        const float* recordIn = captureInputSel.load (std::memory_order_relaxed) == (int) calibrationInput ? calibrationIn : captureIn;
         const auto pos = capturePos.load (std::memory_order_relaxed);
         const auto total = captureLength.load (std::memory_order_relaxed);
         const int n = (int) juce::jmin ((juce::int64) numSamples, total - pos);
@@ -443,11 +448,11 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputCha
             int clips = 0;
             float peak = 0.0f;
 
-            if (captureIn != nullptr)
+            if (recordIn != nullptr)
             {
                 for (int i = 0; i < n; ++i)
                 {
-                    const float x = captureIn[i];
+                    const float x = recordIn[i];
                     rec[i] = x;
                     const float a = std::abs (x);
                     peak = juce::jmax (peak, a);

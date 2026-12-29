@@ -111,7 +111,7 @@ MainComponent::~MainComponent()
     LookAndFeel::setDefaultLookAndFeel (nullptr);
 }
 
-bool MainComponent::isCapturing() const   { return capturePage.isCapturing(); }
+bool MainComponent::isCapturing() const   { return engine.getCaptureState() == AudioEngine::CaptureState::running; }
 void MainComponent::abortCapture()        { engine.abortCapture(); }
 
 //==============================================================================

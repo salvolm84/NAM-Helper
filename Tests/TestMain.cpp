@@ -1,10 +1,13 @@
 #include <juce_core/juce_core.h>
 #include <juce_events/juce_events.h>
 
+#include <complex>
 #include <thread>
 
 #include "Core/AudioEngine.h"
 #include "Core/Calibration.h"
+#include "Core/ChainFidelity.h"
+#include "Core/FrequencyResponse.h"
 #include "Core/GearProfile.h"
 #include "Core/MotuGainReader.h"
 #include "Core/MotuProtocol.h"
@@ -627,7 +630,344 @@ public:
     }
 };
 
+
 //==============================================================================
+class FrequencyResponseTest : public juce::UnitTest
+{
+public:
+    FrequencyResponseTest() : juce::UnitTest ("Reamp box frequency response / THD", "NAM") {}
+
+    // Simulated loop: integer delay, optional polarity flip, 1st-order high-pass, y + c*y^2 distortion.
+    struct Model
+    {
+        int delay = 237;
+        int polarity = 1;
+        double hpHz = 0;          // 0 = no filter
+        double distortion = 0;
+        double fs = 48000;
+
+        double b0 = 1, a1 = 0;
+
+        void prepare()
+        {
+            if (hpHz > 0)
+            {
+                const double K = std::tan (juce::MathConstants<double>::pi * hpHz / fs);
+                b0 = 1.0 / (1.0 + K);
+                a1 = (K - 1.0) / (K + 1.0);
+            }
+        }
+
+        std::complex<double> response (double f) const
+        {
+            if (hpHz <= 0) return 1.0;
+            const auto z1 = std::exp (std::complex<double> (0, -juce::MathConstants<double>::twoPi * f / fs));
+            return b0 * (1.0 - z1) / (1.0 + a1 * z1);
+        }
+
+        std::vector<float> run (const juce::AudioBuffer<float>& x)
+        {
+            prepare();
+            const int n = x.getNumSamples();
+            std::vector<float> y ((size_t) n, 0.0f);
+            double xPrev = 0, yPrev = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double in = i >= delay ? (double) x.getSample (0, i - delay) * polarity : 0.0;
+                double out = in;
+                if (hpHz > 0)
+                {
+                    out = b0 * (in - xPrev) - a1 * yPrev;
+                    xPrev = in;
+                    yPrev = out;
+                }
+                out += distortion * out * out;
+                y[(size_t) i] = (float) out;
+            }
+            return y;
+        }
+    };
+
+    void runTest() override
+    {
+        fr::Settings settings;
+        settings.startHz = 20;
+        settings.endHz = 20000;
+        settings.pointsPerOctave = 6;
+        settings.levelDbfs = -12;
+        settings.latencyMarginSamples = 512;
+        const auto plan = fr::makePlan (settings);
+        const auto stimulus = fr::renderStimulus (plan);
+
+        beginTest ("Plan: log grid on 1 kHz, integer cycles, sensible duration");
+        {
+            expect (plan.segments.size() >= 55 && plan.segments.size() <= 62);
+            bool has1k = false;
+            for (auto& s : plan.segments)
+            {
+                expectWithinAbsoluteError (s.cycles * settings.sampleRate / s.windowLength, s.frequency, 1e-9);
+                has1k = has1k || std::abs (s.frequency - 1000.0) < 1e-9;
+            }
+            expect (has1k);
+            expect (plan.durationSeconds() < 30.0);
+            expectEquals (stimulus.getNumSamples(), (int) plan.totalSamples);
+        }
+
+        beginTest ("High-pass box: magnitude, phase, delay, -3 dB point, THD");
+        {
+            Model box;
+            box.hpHz = 30;
+            box.distortion = 0.02;
+            const auto rec = box.run (stimulus);
+
+            fr::Analyzer an (plan);
+            an.process (rec.data(), (juce::int64) rec.size());
+            expect (an.isComplete());
+            const auto r = an.result (true);
+            expect (r.delayValid);
+            expectEquals (r.polarity, 1);
+            expectWithinAbsoluteError (r.delaySamples, 237.0, 0.01);
+
+            const auto d = fr::relativeTo1kHz (r);
+            const double ref1k = 20.0 * std::log10 (std::abs (box.response (1000.0)));
+            const double refPh1k = juce::radiansToDegrees (std::arg (box.response (1000.0)));
+            double worstMag = 0, worstPh = 0;
+            for (auto& p : d)
+            {
+                const auto h = box.response (p.frequency);
+                worstMag = juce::jmax (worstMag, std::abs (p.magnitudeDb - (20.0 * std::log10 (std::abs (h)) - ref1k)));
+                worstPh = juce::jmax (worstPh, std::abs (fr::wrapDegrees (p.phaseDeg - juce::radiansToDegrees (std::arg (h)))));
+            }
+            expectLessThan (worstMag, 0.02);
+            expectLessThan (worstPh, 1.0);
+            juce::ignoreUnused (refPh1k);
+
+            const auto corner = fr::cornerFrequency (d, true);
+            expect (corner.has_value());
+            if (corner) expectWithinAbsoluteError (*corner, 30.0, 1.0);
+            expect (! fr::cornerFrequency (d, false).has_value());
+
+            // THD of y + c*y^2 for a sine of amplitude B is 100 * c * B / 2 %
+            for (auto& p : r.points)
+                if (std::abs (p.frequency - 1000.0) < 1e-6)
+                {
+                    const double B = juce::Decibels::decibelsToGain (p.levelDbfs);
+                    expectWithinAbsoluteError (p.thdPercent, 100.0 * 0.02 * B / 2.0, 0.002);
+                    expectWithinAbsoluteError (p.harmonicDbc[2], 20.0 * std::log10 (0.02 * B / 2.0), 0.1);
+                    expectLessThan (p.harmonicDbc[3], -100.0);
+                }
+
+            // Highest points have no harmonic below 0.45 fs
+            expectEquals (r.points.back().thdPercent, -1.0);
+        }
+
+        beginTest ("Incremental processing gives the same result as one pass");
+        {
+            Model box;
+            box.hpHz = 30;
+            const auto rec = box.run (stimulus);
+
+            fr::Analyzer once (plan), chunks (plan);
+            once.process (rec.data(), (juce::int64) rec.size());
+            for (juce::int64 pos = 0; pos < (juce::int64) rec.size(); pos += 1777)
+                chunks.process (rec.data(), juce::jmin ((juce::int64) rec.size(), pos + 1777));
+
+            const auto a = once.result (true), b = chunks.result (true);
+            expectEquals ((int) a.points.size(), (int) b.points.size());
+            bool same = a.points.size() == b.points.size();
+            for (size_t i = 0; same && i < a.points.size(); ++i)
+                same = std::abs (a.points[i].gainDb - b.points[i].gainDb) < 1e-9;
+            expect (same);
+        }
+
+        beginTest ("Polarity inversion is detected");
+        {
+            Model box;
+            box.polarity = -1;
+            const auto rec = box.run (stimulus);
+            fr::Analyzer an (plan);
+            an.process (rec.data(), (juce::int64) rec.size());
+            const auto r = an.result (true);
+            expectEquals (r.polarity, -1);
+            for (auto& p : fr::relativeTo1kHz (r))
+                if (std::abs (p.frequency - 1000.0) < 1e-6)
+                    expectWithinAbsoluteError (std::abs (p.phaseDeg), 180.0, 0.5);
+        }
+
+        beginTest ("Normalising to a direct-loopback reference recovers the box");
+        {
+            Model direct;                 // interface only: delay
+            Model box;                    // interface + box
+            box.hpHz = 30;
+
+            fr::Analyzer refAn (plan), boxAn (plan);
+            const auto refRec = direct.run (stimulus);
+            const auto boxRec = box.run (stimulus);
+            refAn.process (refRec.data(), (juce::int64) refRec.size());
+            boxAn.process (boxRec.data(), (juce::int64) boxRec.size());
+
+            juce::String note;
+            const auto norm = fr::relativeToReference (boxAn.result (true), refAn.result (true), &note);
+            expect (norm.has_value());
+            expect (note.isEmpty());
+
+            double worstMag = 0, worstPh = 0;
+            if (norm)
+                for (auto& p : *norm)
+                {
+                    const auto h = box.response (p.frequency);
+                    worstMag = juce::jmax (worstMag, std::abs (p.magnitudeDb - 20.0 * std::log10 (std::abs (h))));
+                    worstPh = juce::jmax (worstPh, std::abs (fr::wrapDegrees (p.phaseDeg - juce::radiansToDegrees (std::arg (h)))));
+                }
+            expectLessThan (worstMag, 0.01);
+            expectLessThan (worstPh, 0.1);
+
+            // Different grid -> not comparable
+            auto other = settings;
+            other.pointsPerOctave = 3;
+            fr::Result r2;
+            r2.settings = other;
+            expect (! fr::relativeToReference (boxAn.result (true), r2).has_value());
+
+            // Persistence round trip
+            const auto restored = fr::Result::fromVar (refAn.result (true).toVar());
+            expectEquals ((int) restored.points.size(), (int) refAn.result (true).points.size());
+            expectWithinAbsoluteError (restored.delaySamples, refAn.result (true).delaySamples, 1e-9);
+        }
+
+        beginTest ("No signal: delay is reported invalid");
+        {
+            std::vector<float> silence ((size_t) plan.totalSamples, 0.0f);
+            fr::Analyzer an (plan);
+            an.process (silence.data(), plan.totalSamples);
+            expect (! an.result (true).delayValid);
+        }
+    }
+};
+
+
+//==============================================================================
+class ChainFidelityTest : public juce::UnitTest
+{
+public:
+    ChainFidelityTest() : juce::UnitTest ("Reamp chain fidelity (file playback)", "NAM") {}
+
+    static juce::AudioBuffer<float> makeSweep (double seconds, float amp)
+    {
+        const double fs = 48000;
+        const int n = (int) (seconds * fs);
+        juce::AudioBuffer<float> b (1, n);
+        const double f0 = 20, f1 = 20000, k = std::log (f1 / f0);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / fs;
+            b.setSample (0, i, (float) (amp * std::sin (juce::MathConstants<double>::twoPi * f0 * seconds / k * (std::exp (t / seconds * k) - 1.0))));
+        }
+        return b;
+    }
+
+    // delay, gain, polarity, 1st-order HP, and cubic saturation applied to the low band only (or broadband)
+    static std::vector<float> chain (const juce::AudioBuffer<float>& x, int delay, double gain, double hpHz, double cubic, bool lowOnly)
+    {
+        const double fs = 48000;
+        const double K = std::tan (juce::MathConstants<double>::pi * hpHz / fs), b0 = 1.0 / (1.0 + K), a1 = (K - 1.0) / (K + 1.0);
+        const double KL = std::tan (juce::MathConstants<double>::pi * 150.0 / fs), c0 = KL / (1.0 + KL), c1 = (KL - 1.0) / (KL + 1.0);
+        std::vector<float> y ((size_t) x.getNumSamples(), 0.0f);
+        double xp = 0, yp = 0, lp = 0, lin = 0;
+        for (int i = delay; i < x.getNumSamples(); ++i)
+        {
+            double v = x.getSample (0, i - delay) * gain;
+            if (hpHz > 0) { const double h = b0 * (v - xp) - a1 * yp; xp = v; yp = h; v = h; }
+            const double l = c0 * (v + lin) - c1 * lp; lin = v; lp = l;
+            const double drive = lowOnly ? l : v;
+            v += cubic * drive * drive * drive;
+            y[(size_t) i] = (float) v;
+        }
+        return y;
+    }
+
+    void runTest() override
+    {
+        const auto source = makeSweep (12.0, 0.5f);
+        const auto plan = fid::makePlan (source.getNumSamples(), 48000.0, 1024, 0.25f);
+        const auto stim = fid::renderStimulus (plan, source, 1.0f);
+
+        auto worstFrame = [] (const fid::Result& r)
+        {
+            const fid::TimePoint* w = nullptr;
+            for (auto& t : r.frames) if (t.valid && (w == nullptr || t.residualDb > w->residualDb)) w = &t;
+            return w;
+        };
+
+        beginTest ("Linear chain: low residual, correct gain, -3 dB corner, delay");
+        double linearEsrDb = 0;
+        {
+            const auto rec = chain (stim, 300, 0.9, 30.0, 0.0, false);
+            const auto r = fid::analyse (plan, rec.data(), source.getReadPointer (0), 1.0f);
+            expect (r.ok, r.error);
+            expectWithinAbsoluteError (r.delaySamples, 300.0, 0.15);
+            expectEquals (r.polarity, 1);
+            expectWithinAbsoluteError (r.gainAt1kDb, 20.0 * std::log10 (0.9), 0.02);
+
+            linearEsrDb = 10.0 * std::log10 (r.esrLinear);
+            expectLessThan (linearEsrDb, -50.0);
+            expectGreaterThan (10.0 * std::log10 (r.esrGainOnly), linearEsrDb + 20.0);   // the HP shows up without the linear model
+            expectLessThan (worstFrame (r)->residualDb, -40.0);
+
+            double worstDn = -200;
+            for (auto& b : r.bands) if (b.valid) worstDn = juce::jmax (worstDn, b.dnRatioDb);
+            expectLessThan (worstDn, -33.0);
+
+            for (auto& b : r.bands)
+                if (std::abs (b.frequency - 30.0) < 0.8)
+                {
+                    expectWithinAbsoluteError (b.magnitudeDb, -3.0, 0.3);
+                    expectWithinAbsoluteError (b.phaseDeg, 45.0, 3.0);
+                }
+        }
+
+        beginTest ("Inverted polarity is detected and removed from the phase");
+        {
+            const auto rec = chain (stim, 300, -0.9, 30.0, 0.0, false);
+            const auto r = fid::analyse (plan, rec.data(), source.getReadPointer (0), 1.0f);
+            expect (r.ok, r.error);
+            expectEquals (r.polarity, -1);
+            expectLessThan (10.0 * std::log10 (r.esrLinear), -50.0);
+            for (auto& b : r.bands)
+                if (std::abs (b.frequency - 1000.0) < 30.0)
+                    expectWithinAbsoluteError (b.phaseDeg, 0.0, 3.0);
+        }
+
+        beginTest ("Low-frequency saturation is detected and located");
+        {
+            const auto rec = chain (stim, 300, 0.9, 5.0, 4.0, true);
+            const auto r = fid::analyse (plan, rec.data(), source.getReadPointer (0), 1.0f);
+            expect (r.ok, r.error);
+            const double esrDb = 10.0 * std::log10 (r.esrLinear);
+            expectGreaterThan (esrDb, linearEsrDb + 20.0);
+            const auto* w = worstFrame (r);
+            expect (w != nullptr && w->residualDb > -25.0);
+            expect (w != nullptr && w->dominantHz < 100.0);
+        }
+
+        beginTest ("Silence and short files are reported");
+        {
+            std::vector<float> silence ((size_t) plan.totalSamples, 0.0f);
+            const auto r = fid::analyse (plan, silence.data(), source.getReadPointer (0), 1.0f);
+            expect (! r.ok);
+            expect (r.error.contains ("No signal"));
+
+            const auto shortSrc = makeSweep (1.0, 0.5f);
+            const auto shortPlan = fid::makePlan (shortSrc.getNumSamples(), 48000.0, 1024, 0.25f);
+            std::vector<float> dummy ((size_t) shortPlan.totalSamples, 0.0f);
+            expect (! fid::analyse (shortPlan, dummy.data(), shortSrc.getReadPointer (0), 1.0f).ok);
+        }
+    }
+};
+
+//==============================================================================
+static ChainFidelityTest chainFidelityTest;
+static FrequencyResponseTest frequencyResponseTest;
 static GearProfileTest gearProfileTest;
 static DecoderTest decoderTest;
 static FrameParserTest frameParserTest;

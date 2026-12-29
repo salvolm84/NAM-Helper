@@ -24,6 +24,9 @@ public:
 
     enum class CaptureState { idle, running, completed, aborted, deviceLost };
 
+    /** Who started the play/record run, so each page only handles its own. */
+    enum class Purpose { capture, analysis };
+
     struct WindowStats
     {
         juce::uint32 counter = 0;   // increments every window (100 ms)
@@ -86,11 +89,17 @@ public:
 
     //==============================================================================
     // Capture
-    juce::Result startCapture (const juce::AudioBuffer<float>& sweep);
+    /** Plays 'stimulus' on the send output and records 'recordFrom' sample-synchronously,
+        producing exactly stimulus-length samples. */
+    juce::Result startCapture (const juce::AudioBuffer<float>& stimulus,
+                               Input recordFrom = captureInput,
+                               Purpose purpose = Purpose::capture);
     void abortCapture();
     void acknowledgeCapture();                      // completed/aborted -> idle
 
     CaptureState getCaptureState() const noexcept   { return (CaptureState) captureState.load (std::memory_order_acquire); }
+    Purpose getCapturePurpose() const noexcept      { return (Purpose) capturePurpose.load(); }
+    bool isRunning (Purpose p) const noexcept       { return getCaptureState() == CaptureState::running && getCapturePurpose() == p; }
     /** Samples recorded so far. Recording samples below this position are final and may be
         read from the message thread while the capture runs (acquire/release on the position). */
     juce::int64 getCapturePosition() const noexcept { return capturePos.load (std::memory_order_acquire); }
@@ -104,7 +113,8 @@ public:
 private:
     friend class AudioEngineTest;
 
-    void armCapture (const juce::AudioBuffer<float>& sweep);
+    void armCapture (const juce::AudioBuffer<float>& stimulus, Input recordFrom = captureInput,
+                     Purpose purpose = Purpose::capture);
     void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
                                            float* const* outputChannelData, int numOutputChannels,
                                            int numSamples, const juce::AudioIODeviceCallbackContext&) override;
@@ -154,6 +164,8 @@ private:
     // Capture ---------------------------------------------------------------------
     juce::AudioBuffer<float> sweepBuffer, recording;
     std::atomic<int> captureState { (int) CaptureState::idle };
+    std::atomic<int> captureInputSel { (int) captureInput };
+    std::atomic<int> capturePurpose { (int) Purpose::capture };
     std::atomic<bool> abortRequested { false };
     std::atomic<juce::int64> capturePos { 0 }, captureLength { 0 };
     std::atomic<int> captureClips { 0 };

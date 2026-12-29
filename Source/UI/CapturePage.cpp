@@ -125,7 +125,7 @@ CapturePage::~CapturePage()
 
 bool CapturePage::isCapturing() const
 {
-    return ctx.engine.getCaptureState() == AudioEngine::CaptureState::running;
+    return ctx.engine.isRunning (AudioEngine::Purpose::capture);
 }
 
 void CapturePage::loadDemoContent()
@@ -487,8 +487,13 @@ void CapturePage::refresh (float dt)
     meter.update (ctx.framePeak[AudioEngine::captureInput], dt);
 
     const auto state = ctx.engine.getCaptureState();
+    const bool ours = ctx.engine.getCapturePurpose() == AudioEngine::Purpose::capture;
 
-    if (state == AudioEngine::CaptureState::running)
+    if (! ours)
+    {
+        // A reamp-box analysis owns the engine: nothing to track here.
+    }
+    else if (state == AudioEngine::CaptureState::running)
     {
         if (ctx.gainFor (AudioEngine::captureInput) != gainAtStart)
             gainChangedDuringCapture = true;
@@ -500,7 +505,7 @@ void CapturePage::refresh (float dt)
         finishCapture();
     }
 
-    const bool running = state == AudioEngine::CaptureState::running;
+    const bool running = isCapturing();
     recordButton.setVisible (! running);
     recordButton.setEnabled (canStart());
     abortButton.setVisible (running);

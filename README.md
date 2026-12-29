@@ -14,6 +14,19 @@ Every recording is saved with a file name built from the gear's settings.
   Send = FS(IN2 @ gain) + measured peak − tone peak. Lock it with **Use this value**.
 - Copy buttons for the TONE3000 *Send Level (dBu)* and *Return Level (dBu)* fields.
 
+### Reamp chain analysis (Calibrate → Reamp box analysis)
+Uses the same loopback: Line Out 8 → reamp box → IN2.
+- **Stepped sine:**
+  - A frequency-by-frequency sine sweep (1/3–1/24 octave, 10 Hz–21 kHz, selectable level), plotted as a **Bode plot** (magnitude and phase) plus **THD** per frequency (harmonics up to the 10th).
+  - Each frequency is measured over a whole number of cycles, so the readings are exact.
+  - A chirp marker measures the loop latency and polarity.
+  - An optional **direct reference** run (Line Out 8 → IN2, no box) removes the interface's own response and latency, giving exact box gain and phase.
+  - Shows −3 dB points, flatness, THD at 1 kHz with H2/H3, and the worst THD.
+- **WAV file:**
+  - Plays any 48 kHz WAV (e.g. the NAM / TONE3000 sweep) through the chain and compares the recording with the source.
+  - Linear response, **distortion + noise per frequency** (from coherence), the **residual over time** (low-end saturation shows exactly where the file gets loud and low), gain compression, and **ESR** with the linear response removed.
+- Export CSV / save image.
+
 ### Capture
 - Plays the TONE3000 sweep (unmodified) on Line Out 8 and records IN1 sample-synchronously.
 - Saves a **48 kHz / 24-bit / mono WAV** with exactly the sweep's length, plus a **.json**.
